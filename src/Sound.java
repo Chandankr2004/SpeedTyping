@@ -81,6 +81,20 @@ final class Sound {
 		running = false;
 	}
 
+	/** Mixes one sample at a time, independently of the sound device. */
+	static final class Mixer {
+		private double volume;
+		private double ambientLevel = 1;
+
+		int sample(double background, double effects, double targetVolume, boolean ambientOn, boolean ducked) {
+			// Move both levels a little every sample so the fades do not click.
+			volume += (targetVolume - volume) * 0.0005;
+			ambientLevel += (ambientTarget(ambientOn, ducked) - ambientLevel) * 0.0005;
+			double x = background * ambientLevel + effects * EFFECTS;
+			return (int) Math.round(Math.max(-1, Math.min(1, x * volume * MASTER)) * 32767);
+		}
+	}
+
 	private void run() {
 		SourceDataLine line;
 		try {
@@ -96,12 +110,11 @@ final class Sound {
 		Ambience current = null;
 		Ambience fading = null;
 		double fade = 1;
-		double volume = 0;
+		Mixer mixer = new Mixer();
 		float[] a = new float[BLOCK];
 		float[] b = new float[BLOCK];
 		List<int[]> playingPositions = new ArrayList<>();
 		List<float[]> playingEffects = new ArrayList<>();
-		double ambientLevel = 1;
 		byte[] bytes = new byte[BLOCK * 2];
 		long seed = System.nanoTime();
 		try {
@@ -118,7 +131,7 @@ final class Sound {
 					playingPositions.add(new int[] { 0 });
 				}
 				// While muted, skip making sound at all.
-				boolean silent = targetVolume == 0 && volume < 0.0001;
+				boolean silent = targetVolume == 0 && mixer.volume < 0.0001;
 				if (current != null && !silent) {
 					current.render(a, BLOCK);
 				}
@@ -127,20 +140,18 @@ final class Sound {
 				}
 				double step = 1.0 / (FADE_SECONDS * Ambience.SAMPLE_RATE);
 				for (int i = 0; i < BLOCK; i++) {
-					// Fades and volume changes move a little every sample, so nothing clicks.
-					volume += (targetVolume - volume) * 0.0005;
 					fade = Math.min(1, fade + step);
-					ambientLevel += (ambientTarget(ambientOn, ambientDucked) - ambientLevel) * 0.0005;
-					double x = silent ? 0
-							: ((current != null ? a[i] * fade : 0) + (fading != null ? b[i] * (1 - fade) : 0)) * ambientLevel;
+					double background = silent ? 0
+							: (current != null ? a[i] * fade : 0) + (fading != null ? b[i] * (1 - fade) : 0);
+					double effects = 0;
 					for (int k = 0; k < playingEffects.size(); k++) {
 						int[] at = playingPositions.get(k);
 						float[] fx = playingEffects.get(k);
 						if (at[0] < fx.length) {
-							x += fx[at[0]++] * EFFECTS;
+							effects += fx[at[0]++];
 						}
 					}
-					int s = (int) Math.round(Math.max(-1, Math.min(1, x * volume * MASTER)) * 32767);
+					int s = mixer.sample(background, effects, targetVolume, ambientOn, ambientDucked);
 					bytes[2 * i] = (byte) s;
 					bytes[2 * i + 1] = (byte) (s >> 8);
 				}

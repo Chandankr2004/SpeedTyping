@@ -35,6 +35,7 @@ public class GameStateTest {
 		everyThemeDraws();
 		everyThemeSounds();
 		everyEffectSounds();
+		pausingFadesOnlyTheBackground();
 		System.out.println("GameStateTest: all " + checks + " checks passed");
 	}
 
@@ -405,6 +406,32 @@ public class GameStateTest {
 		check(s.history().size() == GameState.HISTORY, "only the latest runs are kept");
 		check(s.bestSpeed() == 169 && s.levelsFinished() == 70, "best speed and level count are kept");
 		check(Achievement.values().length == 18, "18 trophies fill the trophy screen");
+	}
+
+	/** A steady input lets us measure the fade without a sound card or a clock. */
+	static void pausingFadesOnlyTheBackground() {
+		Sound.Mixer mixer = new Sound.Mixer();
+		int playing = fade(mixer, 0, 0.4, false);
+		int effect = mixer.sample(0.125, 0.1, 0.4, true, false) - playing;
+		check(playing > 0 && effect > 0, "the background and the effect are audible");
+		int paused = fade(mixer, playing, 0.4, true);
+		check(Math.abs(paused - playing * 0.3) <= 1, "pausing fades the background to 30 percent");
+		int pausedEffect = mixer.sample(0.125, 0.1, 0.4, true, true) - paused;
+		check(Math.abs(pausedEffect - effect) <= 1, "pausing leaves menu effects at full volume");
+		check(fade(mixer, paused, 0, true) == 0, "muting while paused fades to silence");
+		check(fade(mixer, 0, 0.4, true) == paused, "unmuting while paused keeps the background quiet");
+		check(fade(mixer, paused, 0.4, false) == playing, "resuming restores the original volume");
+	}
+
+	static int fade(Sound.Mixer mixer, int previous, double volume, boolean paused) {
+		int biggestStep = 0;
+		for (int i = 0; i < Ambience.SAMPLE_RATE; i++) {
+			int next = mixer.sample(0.125, 0, volume, volume > 0, paused);
+			biggestStep = Math.max(biggestStep, Math.abs(next - previous));
+			previous = next;
+		}
+		check(biggestStep < 10, "the volume changes without a jump");
+		return previous;
 	}
 
 	/** Every sound effect is short, never clips and ends quietly. */
